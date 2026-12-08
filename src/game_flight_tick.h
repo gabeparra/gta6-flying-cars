@@ -7,12 +7,14 @@
 #include <stdint.h>
 
 // PS5 DualSense button masks (matching ScePadData.buttons).
+#define GAME_PAD_L3    UINT32_C(0x00000002)
 #define GAME_PAD_UP    UINT32_C(0x00000010)
 #define GAME_PAD_RIGHT UINT32_C(0x00000020)
 #define GAME_PAD_DOWN  UINT32_C(0x00000040)
 #define GAME_PAD_LEFT  UINT32_C(0x00000080)
 #define GAME_PAD_L1    UINT32_C(0x00000400)
 #define GAME_PAD_R1    UINT32_C(0x00000800)
+#define GAME_PAD_CROSS UINT32_C(0x00004000)
 
 typedef struct {
     uint64_t ptr;
@@ -42,8 +44,10 @@ typedef struct {
     Vec3 position;
 
     bool offline_ok;
+    bool async_pipeline;
     bool soft_landing;
     bool npc_float;
+    bool cruise_active;
     bool in_gameplay;
     bool in_vehicle;
 
@@ -57,15 +61,27 @@ typedef struct {
     uint32_t soft_landing_seq;
     uint32_t npc_float_seq;
     uint32_t http_toggle_seq;
+    uint32_t cruise_seq;
     uint32_t npc_floating_count;
     uint64_t flight_ticks;
     uint64_t last_repair_us;
+    uint64_t repair_until_us;
+
+    float cruise_speed_mps;
+    float cruise_alt_m;
 
     bool has_prev_pos;
     float prev_x, prev_y, prev_z;
+    float stationary_time;
+    bool physics_paused;
+    bool settling_from_descent;
     bool has_cmd_vel;
     float cmd_vx, cmd_vy, cmd_vz;
+    bool has_prev_cmd_vel;
+    float prev_cmd_vx, prev_cmd_vy, prev_cmd_vz;
+    float prev_z_nudge;
     uint32_t air_frames;
+    uint32_t liftoff_grace_frames;
     uint32_t ground_settle_frames;
     float takeoff_z;
     float forward_mps;

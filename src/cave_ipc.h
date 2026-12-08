@@ -16,6 +16,10 @@
 #define CAVE_APPLY_REPAIR   UINT32_C(1u << 2)
 #define CAVE_APPLY_NPCS     UINT32_C(1u << 3)
 
+// Reserved high bit in pad_block_mask: neutralize left stick (lx/ly -> 128) for GTA VI
+// while actively flying so GTA's native mid-air car flip/roll torque does not fight steering.
+#define FLIGHT_PAD_MASK_LSTICK UINT32_C(0x80000000)
+
 enum {
     FLIGHT_VMA_CACHE_SIZE = 8,
     FLIGHT_MAX_NPC_CMDS = 8

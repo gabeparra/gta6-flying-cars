@@ -30,6 +30,13 @@ size_t ps5_find_zero_gap(const uint8_t *buf, size_t buf_len,
     return (size_t)-1;
 }
 
+bool ps5_vehicle_vtable_excluded(uint64_t vtbl_rva)
+{
+    return vtbl_rva == GTA6_VTBL_VEH_BOAT ||
+           vtbl_rva == GTA6_VTBL_VEH_HELI ||
+           vtbl_rva == GTA6_VTBL_VEH_PLANE;
+}
+
 #ifdef __PROSPERO__
 
 #include "game_cave_blob.h"
@@ -371,6 +378,49 @@ static uint64_t find_zero_rw_block(const Ps5GameSession *s, size_t need_bytes)
     return found;
 }
 
+static void reclaim_detached_cave(const Ps5GameSession *s, uint64_t *out_shared)
+{
+    // If a previous instance detached without zeroing its cave (older build),
+    // its FlightShared block (magic=="FLY6", ready==0) is still in the BSS tail.
+    // Reclaiming it frees the .text padding slot for clean in-place reuse.
+    uint64_t bss_hi = s->eboot_base + UINT64_C(0x0E7C6000);
+    uint64_t bss_lo = s->eboot_base + UINT64_C(0x0E7B0000);
+    const uint64_t img_end = s->eboot_base + GTA6_IMAGE_SIZE;
+    for (uint64_t addr = (bss_hi - sizeof(FlightShared)) & ~UINT64_C(0xFF);
+         addr >= bss_lo; addr -= 0x100u) {
+        uint32_t hdr[4] = {0, 0, 0, 0};
+        if (!raw_read(s, addr, hdr, sizeof(hdr)))
+            continue;
+        if (hdr[0] != FLIGHT_SHARED_MAGIC || hdr[2] != 0u)
+            continue;
+        FlightShared old_sh;
+        memset(&old_sh, 0, sizeof(old_sh));
+        if (!raw_read(s, addr, &old_sh, sizeof(old_sh)))
+            continue;
+        if (old_sh.magic != FLIGHT_SHARED_MAGIC || old_sh.ready != 0u ||
+            old_sh.eboot_base != s->eboot_base)
+            continue;
+        if (old_sh.cave_addr >= s->eboot_base &&
+            old_sh.cave_size > 0u && old_sh.cave_size <= 16384u &&
+            old_sh.cave_addr + old_sh.cave_size <= img_end) {
+            ilog("Reclaiming detached FLY6 cave @ 0x%llx (%u B) and shared @ 0x%llx",
+                 (unsigned long long)old_sh.cave_addr, old_sh.cave_size,
+                 (unsigned long long)addr);
+            uint8_t *zbuf = (uint8_t *)calloc(1, old_sh.cave_size);
+            if (zbuf) {
+                raw_write(s, old_sh.cave_addr, zbuf, old_sh.cave_size);
+                free(zbuf);
+            }
+        }
+        FlightShared zsh;
+        memset(&zsh, 0, sizeof(zsh));
+        raw_write(s, addr, &zsh, sizeof(zsh));
+        if (out_shared && *out_shared == 0)
+            *out_shared = addr;
+        break;
+    }
+}
+
 static uint64_t find_zero_code_cave(const Ps5GameSession *s, size_t need_bytes)
 {
     size_t scan_len = (size_t)(GTA6_CAVE_SCAN_END - GTA6_CAVE_SCAN_START);
@@ -496,6 +546,7 @@ bool ps5_injector_find_and_attach(Ps5GameSession *s)
     }
 
     if (!cave_addr) {
+        reclaim_detached_cave(s, &shared_addr);
         cave_addr = find_zero_code_cave(s, GAME_CAVE_BLOB_SIZE);
         if (!cave_addr) {
             set_err(s, "No free %u-byte zero code cave found in eboot.bin.", GAME_CAVE_BLOB_SIZE);
@@ -599,7 +650,18 @@ void ps5_injector_detach(Ps5GameSession *s)
         raw_write(s, s->shared_addr + offsetof(FlightShared, ready), &zero, sizeof(zero));
         uint64_t got_slot = s->eboot_base + GTA6_GOT_SCE_PAD_READ_STATE;
         raw_write(s, got_slot, &s->orig_pad_read_state, sizeof(uint64_t));
-        usleep(50000);
+        usleep(100000);
+        // Zero out our cave and shared RW block so hot-deploys reuse the exact same slot.
+        uint8_t *zbuf = (uint8_t *)calloc(1, GAME_CAVE_BLOB_SIZE);
+        if (zbuf) {
+            if (s->cave_addr)
+                raw_write(s, s->cave_addr, zbuf, GAME_CAVE_BLOB_SIZE);
+            free(zbuf);
+        }
+        FlightShared zshared;
+        memset(&zshared, 0, sizeof(zshared));
+        if (s->shared_addr)
+            raw_write(s, s->shared_addr, &zshared, sizeof(zshared));
         ilog("Restored GOT_scePadReadState -> 0x%llx", (unsigned long long)s->orig_pad_read_state);
     }
     s->attached = false;
@@ -617,6 +679,26 @@ bool ps5_injector_read_shared(const Ps5GameSession *s, FlightShared *out)
     if (!s || !s->attached || !out)
         return false;
     return raw_read(s, s->shared_addr, out, sizeof(*out));
+}
+
+bool ps5_injector_read_veh_vtable_rva(const Ps5GameSession *s, uint64_t veh_ptr, uint64_t *out_rva)
+{
+    if (!s || !s->attached || !veh_ptr || !out_rva)
+        return false;
+    uint64_t vtbl = 0;
+    if (!raw_read(s, veh_ptr, &vtbl, sizeof(vtbl)))
+        return false;
+    if (vtbl < s->eboot_base || vtbl >= s->eboot_base + GTA6_IMAGE_SIZE)
+        return false;
+    *out_rva = vtbl - s->eboot_base;
+    return true;
+}
+
+bool ps5_injector_read_game_state(const Ps5GameSession *s, uint32_t *out_flags)
+{
+    if (!s || !s->attached || !out_flags)
+        return false;
+    return raw_read(s, s->eboot_base + GTA6_RVA_GAME_STATE_FLAGS, out_flags, sizeof(*out_flags));
 }
 
 bool ps5_injector_write_command(const Ps5GameSession *s,
@@ -687,6 +769,10 @@ int ps5_injector_scan_nearby_npcs(const Ps5GameSession *s,
             continue;
         uint64_t ent = base + (uint64_t)i * stride;
         if (ent == skip_veh_ptr)
+            continue;
+        uint64_t vtbl_rva = 0;
+        if (ps5_injector_read_veh_vtable_rva(s, ent, &vtbl_rva) &&
+            ps5_vehicle_vtable_excluded(vtbl_rva))
             continue;
         uint8_t tail[0x30];
         if (!raw_read(s, ent + 0x70u, tail, sizeof(tail)))

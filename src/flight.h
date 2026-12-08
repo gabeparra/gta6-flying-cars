@@ -7,7 +7,7 @@
 enum { FLIGHT_HZ = 60 };
 #define FLIGHT_DT (1.0f / FLIGHT_HZ)
 #define FLIGHT_GRAVITY 9.81f
-#define FLIGHT_TAKEOFF_SPEED 22.0f
+#define FLIGHT_TAKEOFF_SPEED 15.0f
 
 typedef struct { float x, y, z; } Vec3;
 typedef struct { Vec3 forward, right, up; } Basis;

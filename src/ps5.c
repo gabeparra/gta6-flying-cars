@@ -145,6 +145,7 @@ int main(void)
 
     GameFlightState st;
     game_flight_init(&st);
+    st.async_pipeline = true;
 
     FlightHttp http = FLIGHT_HTTP_CLOSED;
     http.log_ring = g_log_buf;
@@ -163,7 +164,7 @@ int main(void)
                 plog("Attach deferred for pid=%d: %s", sess.pid, sess.last_error);
             }
             if (!notified_waiting) {
-                announce("Ready (XO-safe). Launch GTA VI.");
+                announce("Ready (XO-safe). Launch GTA VI story mode.");
                 notified_waiting = true;
             }
             for (int i = 0; i < 40 && !g_stop && !http.shutdown_requested; ++i) {
@@ -182,10 +183,15 @@ int main(void)
         uint32_t last_frame_seq = 0;
         uint32_t cmd_seq = 0;
         uint64_t prev_now_us = 0;
+        uint64_t last_veh_ptr = 0;
+        uint32_t last_veh_handle = 0;
+        bool last_veh_excluded = false;
+        uint32_t last_in_gameplay = 2u;
         uint32_t seen_toggle_seq = st.toggle_seq;
         uint32_t seen_soft_seq = st.soft_landing_seq;
         uint32_t seen_npc_seq = st.npc_float_seq;
         uint32_t seen_http_seq = st.http_toggle_seq;
+        uint32_t seen_cruise_seq = st.cruise_seq;
         FlightShared shared;
         memset(&shared, 0, sizeof(shared));
 
@@ -198,6 +204,14 @@ int main(void)
             if (shared.frame_seq != last_frame_seq) {
                 last_frame_seq = shared.frame_seq;
 
+                if (shared.in_gameplay != last_in_gameplay) {
+                    last_in_gameplay = shared.in_gameplay;
+                    uint32_t gsf = 0;
+                    if (ps5_injector_read_game_state(&sess, &gsf))
+                        plog("in_gameplay=%u (GameStateFlags=0x%08x, on_wheels=%u)",
+                             shared.in_gameplay, gsf, st.car.on_wheels ? 1u : 0u);
+                }
+
                 float dt = FLIGHT_DT;
                 if (prev_now_us != 0u && shared.now_us > prev_now_us) {
                     uint64_t du = shared.now_us - prev_now_us;
@@ -209,15 +223,33 @@ int main(void)
                 GameVehicleSnapshot veh;
                 memset(&veh, 0, sizeof(veh));
                 if (shared.veh_valid) {
-                    veh.valid = true;
-                    veh.ptr = shared.veh_ptr;
-                    veh.handle = shared.veh_handle;
-                    veh.x = shared.veh_pos[0];
-                    veh.y = shared.veh_pos[1];
-                    veh.z = shared.veh_pos[2];
-                    veh.basis.right   = (Vec3){shared.veh_xform[0], shared.veh_xform[1], shared.veh_xform[2]};
-                    veh.basis.forward = (Vec3){shared.veh_xform[4], shared.veh_xform[5], shared.veh_xform[6]};
-                    veh.basis.up      = (Vec3){shared.veh_xform[8], shared.veh_xform[9], shared.veh_xform[10]};
+                    if (shared.veh_ptr != last_veh_ptr || shared.veh_handle != last_veh_handle) {
+                        last_veh_ptr = shared.veh_ptr;
+                        last_veh_handle = shared.veh_handle;
+                        last_veh_excluded = false;
+                        uint64_t vrva = 0;
+                        if (ps5_injector_read_veh_vtable_rva(&sess, shared.veh_ptr, &vrva)) {
+                            last_veh_excluded = ps5_vehicle_vtable_excluded(vrva);
+                            plog("Player vehicle vtbl=+0x%llx (%s)",
+                                 (unsigned long long)vrva,
+                                 last_veh_excluded ? "boat/aircraft - flight skipped" : "land vehicle");
+                        }
+                    }
+                    if (!last_veh_excluded) {
+                        veh.valid = true;
+                        veh.ptr = shared.veh_ptr;
+                        veh.handle = shared.veh_handle;
+                        veh.x = shared.veh_pos[0];
+                        veh.y = shared.veh_pos[1];
+                        veh.z = shared.veh_pos[2];
+                        veh.basis.right   = (Vec3){shared.veh_xform[0], shared.veh_xform[1], shared.veh_xform[2]};
+                        veh.basis.forward = (Vec3){shared.veh_xform[4], shared.veh_xform[5], shared.veh_xform[6]};
+                        veh.basis.up      = (Vec3){shared.veh_xform[8], shared.veh_xform[9], shared.veh_xform[10]};
+                    }
+                } else if (shared.in_gameplay) {
+                    last_veh_ptr = 0;
+                    last_veh_handle = 0;
+                    last_veh_excluded = false;
                 }
 
                 GameNpcVehicle nearby[16];
@@ -247,6 +279,14 @@ int main(void)
                     seen_npc_seq = st.npc_float_seq;
                     announce(st.npc_float ? "Bumped NPC Cars Float ON" : "Bumped NPC Cars Float OFF");
                 }
+                if (st.cruise_seq != seen_cruise_seq) {
+                    seen_cruise_seq = st.cruise_seq;
+                    if (st.cruise_active)
+                        announce("Cruise Control ON (%d km/h, L2 to cancel)",
+                                 (int)(st.cruise_speed_mps * 3.6f + 0.5f));
+                    else
+                        announce("Cruise Control OFF");
+                }
                 if (st.http_toggle_seq != seen_http_seq) {
                     seen_http_seq = st.http_toggle_seq;
                     if (http.listener >= 0) {
@@ -263,7 +303,7 @@ int main(void)
             http.log_ring = g_log_buf;
             http.log_ring_len = g_log_len;
             flight_http_tick_game(&http, &st, true, shared.hook_calls);
-            sleep_ms(6u);
+            sleep_ms(4u);
         }
 
         if (g_stop || http.shutdown_requested)
@@ -275,6 +315,7 @@ int main(void)
         bool saved_soft = st.soft_landing;
         bool saved_npc = st.npc_float;
         game_flight_init(&st);
+        st.async_pipeline = true;
         st.tuning = saved_tuning;
         st.soft_landing = saved_soft;
         st.npc_float = saved_npc;

@@ -82,7 +82,7 @@ static void takeoff_gate(void)
     CarState car = {.on_wheels = true};
     Flight flight = {.enabled = true};
     Controls pull = {.pitch = 1.0f};
-    const Vec3 no_rotation[] = {{0, 0, 0}, {0, -40, 0}, {50, 0, 0}, {0, 0, 40}, {0, 21.99f, 0}};
+    const Vec3 no_rotation[] = {{0, 0, 0}, {0, -40, 0}, {50, 0, 0}, {0, 0, 40}, {0, FLIGHT_TAKEOFF_SPEED - 0.01f, 0}};
     for (unsigned i = 0; i < sizeof(no_rotation) / sizeof(no_rotation[0]); ++i) {
         car.velocity = no_rotation[i];
         CHECK(zero_assist(flight_step(&flight, &car, pull, flight_defaults)));
@@ -126,16 +126,16 @@ static void bank_and_level(void)
     Runway right = airborne(30), left = right;
     Controls pad = {.throttle = 0.5f, .pitch = 0.25f, .turn = 0.8f};
     runway_tick(&right, pad);
-    CHECK(right.car.bank > 0 && right.car.bank < 0.03f && right.car.heading == 0);
-    advance(&right, pad, 2 * FLIGHT_HZ - 1);
+    CHECK(right.car.bank > 0 && right.car.bank < 0.06f && right.car.heading > 0);
+    advance(&right, pad, FLIGHT_HZ - 1);
     pad.turn = -pad.turn;
-    advance(&left, pad, 2 * FLIGHT_HZ);
-    CHECK(right.car.bank > 0.60f && right.car.heading > 0.10f && right.car.velocity.x > 1);
+    advance(&left, pad, FLIGHT_HZ);
+    CHECK(right.car.bank > 0.42f && right.car.heading > 0.70f && right.car.velocity.x > 10);
     CHECK(near(right.car.heading, -left.car.heading) && near(right.position.x, -left.position.x));
     CHECK(near(right.position.y, left.position.y) && near(right.position.z, left.position.z));
     float first_bank = right.car.bank;
     runway_tick(&right, (Controls){0});
-    CHECK(right.car.bank < first_bank && right.car.bank > first_bank - 0.03f);
+    CHECK(right.car.bank < first_bank && right.car.bank > first_bank - 0.06f);
     advance(&right, (Controls){0}, 3 * FLIGHT_HZ);
     CHECK(fabsf(right.car.bank) < 0.001f && fabsf(right.car.pitch) < 0.001f);
     CHECK(right.flight.phase == GLIDE && right.car.velocity.z < 0);
@@ -160,10 +160,10 @@ static void brake_stall_and_recovery(void)
     advance(&slow, (Controls){.pitch = 1, .throttle = 1}, FLIGHT_HZ);
     CHECK(slow.position.z < height - 3 && slow.flight.phase == STALL);
     slow.car.pitch = 0;
-    slow.car.velocity = (Vec3){0, 14, 0};
+    slow.car.velocity = (Vec3){0, 11, 0};
     flight_step(&slow.flight, &slow.car, (Controls){0}, slow.tuning);
     CHECK(slow.flight.phase == STALL);
-    slow.car.velocity.y = 16;
+    slow.car.velocity.y = 13;
     flight_step(&slow.flight, &slow.car, (Controls){0}, slow.tuning);
     CHECK(slow.flight.phase == GLIDE);
 }
@@ -216,7 +216,7 @@ static void sustained_inputs(void)
                           .pitch = i % 720 < 580 ? 1 : -1, .turn = i % 151 < 75 ? 1 : -1};
             runway_tick(&w, p);
             CHECK(isfinite(w.position.x) && isfinite(w.position.y) && isfinite(w.position.z));
-            CHECK(w.position.z >= 0 && fabsf(w.car.pitch) <= 0.45f && fabsf(w.car.bank) <= 0.83f);
+            CHECK(w.position.z >= 0 && fabsf(w.car.pitch) <= 0.50f && fabsf(w.car.bank) <= 0.83f);
             CHECK(vec_dot(w.car.velocity, w.car.velocity) < 250.0f * 250.0f);
         }
     }

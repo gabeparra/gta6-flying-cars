@@ -4,11 +4,22 @@
 
 static void reset_vehicle_tracking(GameFlightState *st)
 {
+    st->repair_until_us = 0;
+    st->last_repair_us = 0;
     st->tracked_veh_ptr = 0;
     st->tracked_veh_handle = 0;
     st->has_prev_pos = false;
+    st->stationary_time = 0.0f;
+    st->physics_paused = false;
+    st->settling_from_descent = false;
+    st->cruise_active = false;
+    st->cruise_speed_mps = 0.0f;
+    st->cruise_alt_m = 0.0f;
     st->has_cmd_vel = false;
+    st->has_prev_cmd_vel = false;
+    st->prev_z_nudge = 0.0f;
     st->air_frames = 0;
+    st->liftoff_grace_frames = 0;
     st->ground_settle_frames = 0;
     st->car.velocity = (Vec3){0.0f, 0.0f, 0.0f};
     st->car.heading = 0.0f;
@@ -148,10 +159,26 @@ GameFlightCommand game_flight_tick(GameFlightState *st,
         st->flight.enabled = !st->flight.enabled;
         if (!st->flight.enabled) {
             st->flight.phase = OFF;
+            st->cruise_active = false;
             st->has_cmd_vel = false;
+            st->has_prev_cmd_vel = false;
+            st->liftoff_grace_frames = 0;
         }
         st->toggle_seq++;
         st->block_until_release |= GAME_PAD_UP;
+    }
+    bool l3_edge = !pair && ((buttons & GAME_PAD_L3) != 0u) && ((prev & GAME_PAD_L3) == 0u);
+    bool cross_chord_edge = pair && ((buttons & GAME_PAD_CROSS) != 0u) &&
+                            !(prev_pair && ((prev & GAME_PAD_CROSS) != 0u));
+    if ((l3_edge || cross_chord_edge) && st->flight.enabled && !st->car.on_wheels &&
+        in_gameplay && veh != NULL && veh->valid) {
+        st->cruise_active = !st->cruise_active;
+        if (st->cruise_active) {
+            st->cruise_speed_mps = fm_clampf(st->forward_mps, 24.0f, 65.0f);
+            st->cruise_alt_m = veh->z;
+        }
+        st->cruise_seq++;
+        st->block_until_release |= l3_edge ? GAME_PAD_L3 : GAME_PAD_CROSS;
     }
     if (down_edge && !up_now) {
         st->http_toggle_seq++;
@@ -178,8 +205,31 @@ GameFlightCommand game_flight_tick(GameFlightState *st,
     bool has_veh = (veh != NULL) && veh->valid;
     st->in_vehicle = has_veh;
 
-    // Guard: active gameplay + valid player vehicle.
-    if (!st->offline_ok || !in_gameplay || !has_veh) {
+    // Hard safety guard: offline story mode only.
+    if (!st->offline_ok) {
+        reset_vehicle_tracking(st);
+        st->veh_handle = 0;
+        st->npc_floating_count = 0;
+        return cmd;
+    }
+
+    // Pause menu / UI overlay / transition: stop writing physics and release all
+    // pad masking, but preserve tracked vehicle + airborne state so unpausing in
+    // mid-air resumes flight seamlessly instead of dropping out of the sky.
+    if (!in_gameplay) {
+        st->has_prev_pos = false;
+        st->stationary_time = 0.0f;
+        st->physics_paused = false;
+        st->has_cmd_vel = false;
+        st->has_prev_cmd_vel = false;
+        st->ground_settle_frames = 0;
+        if (!st->car.on_wheels)
+            st->liftoff_grace_frames = 8u;
+        st->npc_floating_count = 0;
+        return cmd;
+    }
+
+    if (!has_veh) {
         reset_vehicle_tracking(st);
         st->veh_handle = 0;
         st->npc_floating_count = 0;
@@ -197,28 +247,108 @@ GameFlightCommand game_flight_tick(GameFlightState *st,
     cmd.veh_ptr = veh->ptr;
     cmd.veh_handle = veh->handle;
 
+    bool protect_landing = st->soft_landing && st->flight.enabled;
+    if (!protect_landing || now_us < st->last_repair_us)
+        st->repair_until_us = 0;
+
     // Extract current orientation angles from GTA VI's 3x3 vehicle matrix.
     float cur_heading = st->car.heading;
     float cur_pitch = st->car.pitch;
     float cur_bank = st->car.bank;
     flight_angles_from_basis(veh->basis, st->car.heading, &cur_heading, &cur_pitch, &cur_bank);
-    st->car.heading = cur_heading;
-    st->car.pitch = cur_pitch;
-    st->car.bank = cur_bank;
+    bool orient_collision = false;
+    if (st->has_cmd_vel && st->flight.enabled) {
+        if (!st->car.on_wheels) {
+            // Ignore small residual GTA physics angular spin between ticks while
+            // still syncing immediately to major wall/building collisions.
+            float dh = fm_wrap_pi(cur_heading - st->car.heading);
+            float dp = cur_pitch - st->car.pitch;
+            float db = fm_wrap_pi(cur_bank - st->car.bank);
+            if (fm_fabsf(dh) > 0.65f || fm_fabsf(dp) > 0.65f || fm_fabsf(db) > 0.75f) {
+                orient_collision = true;
+                st->car.heading = cur_heading;
+                st->car.pitch = cur_pitch;
+                st->car.bank = cur_bank;
+            }
+        } else if (st->flight.phase == ROTATE) {
+            // Keep road heading/bank from GTA, but prevent stiff front-wheel
+            // suspension from smashing takeoff pitch rotation back to zero.
+            st->car.heading = cur_heading;
+            st->car.bank = cur_bank;
+            st->car.pitch = fm_fmaxf(cur_pitch, st->car.pitch * 0.90f);
+        } else {
+            st->car.heading = cur_heading;
+            st->car.pitch = cur_pitch;
+            st->car.bank = cur_bank;
+        }
+    } else {
+        st->car.heading = cur_heading;
+        st->car.pitch = cur_pitch;
+        st->car.bank = cur_bank;
+    }
 
     // Measure world velocity from finite difference of sector-offset world position.
+    // Input can be sampled twice between physics frames, or physics can freeze entirely
+    // when the game is paused while GameStateFlags stays free-roam.
+    float input_dt = dt;
+    bool repeat_pos = st->has_prev_pos && veh->x == st->prev_x && veh->y == st->prev_y &&
+                      veh->z == st->prev_z;
+    if (repeat_pos && !st->car.on_wheels) {
+        if (st->physics_paused) {
+            st->has_cmd_vel = false;
+            st->has_prev_cmd_vel = false;
+            st->ground_settle_frames = 0;
+            st->liftoff_grace_frames = 8u;
+            return cmd;
+        }
+        if (st->stationary_time + dt < 0.05f) {
+            st->stationary_time += dt;
+            bool wheel_ui = (!pair && ((buttons & GAME_PAD_LEFT) != 0u)) ||
+                            (((buttons & GAME_PAD_L1) != 0u) && ((buttons & GAME_PAD_R1) == 0u));
+            if (st->flight.enabled && st->flight.phase != OFF && st->flight.phase != GROUND && !wheel_ui)
+                cmd.pad_block_mask |= FLIGHT_PAD_MASK_LSTICK;
+            tick_npc_floaters(st, veh, nearby_npcs, nearby_count, st->forward_mps, dt, &cmd);
+            return cmd;
+        }
+        // Still bit-for-bit identical in X, Y, and Z while flying (> 3 m/s):
+        // GTA physics is frozen (pause / overlay). Hold state cleanly with zero writes.
+        if (vec_dot(st->car.velocity, st->car.velocity) > 3.0f * 3.0f) {
+            st->physics_paused = true;
+            st->stationary_time = 0.0f;
+            st->has_cmd_vel = false;
+            st->has_prev_cmd_vel = false;
+            st->ground_settle_frames = 0;
+            st->liftoff_grace_frames = 8u;
+            return cmd;
+        }
+    }
+    if (!repeat_pos && st->physics_paused) {
+        st->physics_paused = false;
+        st->stationary_time = 0.0f;
+    }
+    bool ground_repeat_hold = repeat_pos && st->car.on_wheels &&
+                              st->forward_mps > 2.0f && st->stationary_time + dt < 0.04f;
+    if (ground_repeat_hold) {
+        st->stationary_time += dt;
+    } else {
+        dt += st->stationary_time;
+        st->stationary_time = 0.0f;
+    }
     Vec3 raw_vel = st->car.velocity;
     bool valid_vel = false;
-    if (st->has_prev_pos) {
+    if (st->has_prev_pos && !ground_repeat_hold) {
         float vx = (veh->x - st->prev_x) / dt;
         float vy = (veh->y - st->prev_y) / dt;
-        float vz = (veh->z - st->prev_z) / dt;
+        float vz = (veh->z - st->prev_z - st->prev_z_nudge) / dt;
+        st->prev_z_nudge = 0.0f;
         float spd_sq = vx * vx + vy * vy + vz * vz;
         if (spd_sq < 220.0f * 220.0f) {
             raw_vel = (Vec3){vx, vy, vz};
             valid_vel = true;
         } else {
             st->has_cmd_vel = false;
+            st->has_prev_cmd_vel = false;
+            st->liftoff_grace_frames = 0;
             st->car.on_wheels = true;
             st->air_frames = 0;
             st->takeoff_z = veh->z;
@@ -230,32 +360,139 @@ GameFlightCommand game_flight_tick(GameFlightState *st,
     st->has_prev_pos = true;
     st->position = (Vec3){veh->x, veh->y, veh->z};
 
+    bool slowmo = false;
+    float time_scale = 1.0f;
     if (valid_vel) {
         if (st->car.on_wheels) {
             st->car.velocity.x = st->car.velocity.x * 0.45f + raw_vel.x * 0.55f;
             st->car.velocity.y = st->car.velocity.y * 0.45f + raw_vel.y * 0.55f;
             st->car.velocity.z = st->car.velocity.z * 0.45f + raw_vel.z * 0.55f;
         } else {
-            st->car.velocity = raw_vel;
+            // Detect GTA VI slow-motion time dilation (e.g. radio/weapon wheel):
+            // raw_vel stays closely aligned with our last velocity but uniformly scaled down.
+            Vec3 ref_v = st->car.velocity;
+            bool has_ref = false;
+            if (st->async_pipeline && st->has_prev_cmd_vel) {
+                ref_v = (Vec3){st->prev_cmd_vx, st->prev_cmd_vy, st->prev_cmd_vz};
+                has_ref = true;
+            } else if (st->has_cmd_vel) {
+                ref_v = (Vec3){st->cmd_vx, st->cmd_vy, st->cmd_vz};
+                has_ref = true;
+            }
+            if (has_ref && !orient_collision) {
+                float ref_sq = vec_dot(ref_v, ref_v);
+                float raw_sq = vec_dot(raw_vel, raw_vel);
+                if (ref_sq > 8.0f * 8.0f && raw_sq > 0.25f * 0.25f) {
+                    float ref_len = fm_sqrtf(ref_sq);
+                    float raw_len = fm_sqrtf(raw_sq);
+                    float ratio = raw_len / ref_len;
+                    float cos_align = vec_dot(raw_vel, ref_v) / (raw_len * ref_len);
+                    if (ratio > 0.02f && ratio < 0.62f && cos_align > 0.92f) {
+                        slowmo = true;
+                        time_scale = ratio;
+                    }
+                }
+            }
+
+            if (slowmo) {
+                float sdt = dt * time_scale;
+                if (st->async_pipeline && st->has_cmd_vel)
+                    st->car.velocity = (Vec3){st->cmd_vx, st->cmd_vy, st->cmd_vz - FLIGHT_GRAVITY * sdt};
+                else
+                    st->car.velocity.z -= FLIGHT_GRAVITY * sdt;
+            } else if (st->async_pipeline && st->has_cmd_vel) {
+                // Account for the 1-frame IPC pipeline between PadReadStateHook and ps5.c:
+                // cmd_v is currently moving the car during this frame, while raw_vel reflects
+                // prev_cmd_v from one frame earlier. This eliminates 50% force attenuation
+                // and 15 Hz even/odd oscillation while still catching collisions immediately.
+                Vec3 pred = {st->cmd_vx, st->cmd_vy, st->cmd_vz - FLIGHT_GRAVITY * dt};
+                if (st->has_prev_cmd_vel) {
+                    Vec3 expected = {st->prev_cmd_vx, st->prev_cmd_vy,
+                                     st->prev_cmd_vz - FLIGHT_GRAVITY * dt};
+                    Vec3 err = {raw_vel.x - expected.x, raw_vel.y - expected.y, raw_vel.z - expected.z};
+                    if (vec_dot(err, err) > 5.0f * 5.0f) {
+                        st->car.velocity = raw_vel;
+                        st->has_prev_cmd_vel = false;
+                    } else {
+                        st->car.velocity = vec_add(pred, vec_scale(err, 0.25f));
+                    }
+                } else {
+                    st->car.velocity = pred;
+                }
+            } else {
+                st->car.velocity = raw_vel;
+            }
         }
     }
 
     Controls ctrl = flight_pad(pad->lx, pad->ly, pad->l2, pad->r2, false);
+    // Pressing L2 brake automatically disengages airborne Cruise Control.
+    if (st->cruise_active && (!st->flight.enabled || st->car.on_wheels || ctrl.brake > 0.18f)) {
+        st->cruise_active = false;
+        st->cruise_seq++;
+    }
+    // While holding Radio Wheel (D-Pad Left alone) or Weapon Wheel (L1 alone) in flight,
+    // keep smooth level cruise so browsing stations/weapons doesn't pitch or drop the car.
+    bool wheel_ui_held = !st->car.on_wheels && st->flight.enabled &&
+                         ((!pair && ((buttons & GAME_PAD_LEFT) != 0u)) ||
+                          (((buttons & GAME_PAD_L1) != 0u) && ((buttons & GAME_PAD_R1) == 0u)));
+    if (wheel_ui_held || slowmo) {
+        ctrl.pitch = 0.0f;
+        ctrl.turn = 0.0f;
+        ctrl.brake = 0.0f;
+        ctrl.throttle = 1.0f;
+    }
     Tuning tuning = flight_tuning_valid(st->tuning) ? st->tuning : flight_defaults;
 
     Basis axes = flight_basis(&st->car);
     float fwd_speed = fm_fmaxf(0.0f, vec_dot(st->car.velocity, axes.forward));
 
+    // Airborne Cruise Control: auto-throttle to locked speed & track manual climbs/boosts.
+    bool cruise_hold = st->cruise_active && !st->car.on_wheels && st->flight.enabled &&
+                       !wheel_ui_held && !slowmo;
+    if (cruise_hold) {
+        if (st->cruise_speed_mps < 24.0f)
+            st->cruise_speed_mps = fm_clampf(fwd_speed, 24.0f, 65.0f);
+        if (ctrl.throttle > 0.25f && fwd_speed > st->cruise_speed_mps)
+            st->cruise_speed_mps = fm_clampf(fwd_speed, 24.0f, 65.0f);
+        if (fm_fabsf(ctrl.pitch) >= 0.08f)
+            st->cruise_alt_m = veh->z;
+        float eq_drag = tuning.drag * (0.015f + 0.0020f * st->cruise_speed_mps) * st->cruise_speed_mps;
+        float thrust_cap = tuning.thrust * 9.5f;
+        float ff_thr = (thrust_cap > 0.5f) ? (eq_drag / thrust_cap) : 0.35f;
+        float auto_thr = fm_clampf(ff_thr + 0.14f * (st->cruise_speed_mps - fwd_speed), 0.0f, 1.0f);
+        if (auto_thr > ctrl.throttle)
+            ctrl.throttle = auto_thr;
+    }
+
     // Touchdown & takeoff detection.
-    if (!st->car.on_wheels && valid_vel) {
-        bool ground_arrest = st->has_cmd_vel && st->cmd_vz < -0.6f &&
+    if (!st->car.on_wheels && valid_vel && slowmo) {
+        st->ground_settle_frames = 0;
+        st->settling_from_descent = false;
+        st->liftoff_grace_frames = 4u;
+    } else if (!st->car.on_wheels && valid_vel) {
+        if (st->liftoff_grace_frames > 0u)
+            st->liftoff_grace_frames--;
+        // Keep protection through the first bounce, even if contact is detected late.
+        if (protect_landing && raw_vel.z < -0.6f)
+            st->repair_until_us = now_us + 1000000u;
+        bool ref_has_cmd = st->async_pipeline ? st->has_prev_cmd_vel : st->has_cmd_vel;
+        float ref_cmd_vz = st->async_pipeline ? st->prev_cmd_vz : st->cmd_vz;
+        bool ground_arrest = (st->liftoff_grace_frames == 0u) && ref_has_cmd &&
+                             ref_cmd_vz < -0.6f &&
                              ctrl.pitch < 0.15f &&
-                             raw_vel.z > st->cmd_vz + 1.8f &&
+                             raw_vel.z > ref_cmd_vz + 1.8f &&
                              raw_vel.z > -1.2f;
-        bool flat_settle = fm_fabsf(raw_vel.z) < 0.35f &&
+        if (raw_vel.z < -0.6f)
+            st->settling_from_descent = true;
+        else if (raw_vel.z > 0.35f || ctrl.pitch >= 0.15f || ctrl.throttle >= 0.15f)
+            st->settling_from_descent = false;
+        bool flat_settle = (st->liftoff_grace_frames == 0u) &&
+                           ctrl.throttle < 0.10f &&
+                           st->settling_from_descent && fm_fabsf(raw_vel.z) < 0.35f &&
                            ctrl.pitch < 0.15f &&
-                           fm_fabsf(cur_pitch) < 0.38f &&
-                           fm_fabsf(cur_bank) < 0.45f;
+                           fm_fabsf(st->car.pitch) < 0.38f &&
+                           fm_fabsf(st->car.bank) < 0.45f;
         if (flat_settle)
             st->ground_settle_frames++;
         else
@@ -263,12 +500,18 @@ GameFlightCommand game_flight_tick(GameFlightState *st,
 
         if (ground_arrest || st->ground_settle_frames >= 10u) {
             st->car.on_wheels = true;
+            if (st->cruise_active) {
+                st->cruise_active = false;
+                st->cruise_seq++;
+            }
             st->has_cmd_vel = false;
+            st->has_prev_cmd_vel = false;
+            st->liftoff_grace_frames = 0;
             st->air_frames = 0;
             st->ground_settle_frames = 0;
             st->takeoff_z = veh->z;
 
-            if (st->soft_landing) {
+            if (protect_landing) {
                 CarState level_car = st->car;
                 level_car.pitch *= 0.25f;
                 level_car.bank *= 0.25f;
@@ -279,24 +522,28 @@ GameFlightCommand game_flight_tick(GameFlightState *st,
                 cmd.vel[2] = fm_clampf(raw_vel.z, -1.0f, 0.4f);
                 cmd.apply_flags |= CAVE_APPLY_XFORM | CAVE_APPLY_VEL | CAVE_APPLY_REPAIR;
                 st->last_repair_us = now_us;
+                st->repair_until_us = now_us + 1000000u;
             }
         }
     } else if (st->car.on_wheels && valid_vel) {
+        st->settling_from_descent = false;
         if (st->flight.enabled && st->flight.phase == ROTATE) {
-            if (raw_vel.z > 1.2f || veh->z > st->takeoff_z + 0.35f) {
+            if (raw_vel.z > 0.7f || veh->z > st->takeoff_z + 0.22f) {
                 st->air_frames++;
-                if (st->air_frames >= 3u || veh->z > st->takeoff_z + 0.45f) {
+                if (st->air_frames >= 2u || veh->z > st->takeoff_z + 0.30f) {
                     st->car.on_wheels = false;
                     st->ground_settle_frames = 0;
+                    st->liftoff_grace_frames = 6u;
                 }
             } else {
                 st->air_frames = 0;
             }
-        } else if (st->flight.enabled && raw_vel.z < -3.5f && fwd_speed > 12.0f) {
+        } else if (st->flight.enabled && raw_vel.z < -5.5f && fwd_speed > 12.0f) {
             st->air_frames++;
-            if (st->air_frames >= 4u) {
+            if (st->air_frames >= 5u) {
                 st->car.on_wheels = false;
                 st->ground_settle_frames = 0;
+                st->liftoff_grace_frames = 4u;
             }
         } else {
             st->air_frames = 0;
@@ -308,20 +555,53 @@ GameFlightCommand game_flight_tick(GameFlightState *st,
     st->flight_ticks++;
 
     if (st->flight.enabled && st->flight.phase != OFF && st->flight.phase != GROUND && valid_vel) {
-        float new_heading = fm_wrap_pi(st->car.heading + eff.heading_rate * dt);
-        float new_pitch = fm_clampf(st->car.pitch + eff.pitch_rate * dt, -1.10f, 1.10f);
-        float new_bank = fm_clampf(st->car.bank + eff.bank_rate * dt, -1.20f, 1.20f);
+        float phys_dt = slowmo ? (dt * time_scale) : dt;
+        float new_heading = fm_wrap_pi(st->car.heading + eff.heading_rate * phys_dt);
+        float new_pitch = fm_clampf(st->car.pitch + eff.pitch_rate * phys_dt, -1.10f, 1.10f);
+        float new_bank = fm_clampf(st->car.bank + eff.bank_rate * phys_dt, -1.20f, 1.20f);
         if (st->car.on_wheels) {
-            new_pitch = fm_clampf(new_pitch, -0.25f, 0.48f);
+            new_pitch = fm_clampf(new_pitch, -0.25f, 0.44f);
             new_bank = st->car.bank * 0.85f;
         }
 
-        Vec3 new_vel = vec_add(st->car.velocity, vec_scale(eff.acceleration, dt));
+        // Cruise Control altitude hold: lock level altitude smoothly when pitch stick is centered.
+        if (cruise_hold && fm_fabsf(ctrl.pitch) < 0.08f) {
+            float alt_err = st->cruise_alt_m - veh->z;
+            float target_vz = fm_clampf(0.8f * alt_err, -2.5f, 2.5f);
+            float vz_err = target_vz - st->car.velocity.z;
+            eff.acceleration.z = FLIGHT_GRAVITY + fm_clampf(2.6f * vz_err, -4.5f, 4.5f);
+        }
+
+        // Cushion hands-off glides proportionally to forward airspeed so airplane
+        // landings touch down softly, while a fully stopped car drops with natural
+        // gravity instead of hovering down like a UFO (parts stay repaired on impact).
+        if (st->soft_landing && !st->car.on_wheels && !slowmo &&
+            ctrl.throttle < 0.05f && fm_fabsf(ctrl.pitch) < 0.08f) {
+            float glide_blend = fm_clampf((fwd_speed - 2.5f) / 6.5f, 0.0f, 1.0f);
+            float max_sink = -7.8f + 6.0f * glide_blend; // -1.8 m/s gliding -> -7.8 m/s stopped
+            if (st->car.velocity.z < max_sink) {
+                float recovery = fm_fminf(8.0f, 2.5f * (max_sink - st->car.velocity.z));
+                eff.acceleration.z = fm_fmaxf(eff.acceleration.z, FLIGHT_GRAVITY + recovery);
+            }
+        }
+        Vec3 new_vel = vec_add(st->car.velocity, vec_scale(eff.acceleration, phys_dt));
         float z_nudge = 0.0f;
-        if (st->car.on_wheels && new_pitch > 0.05f && eff.acceleration.z > 1.0f) {
-            if (new_vel.z < 1.6f)
-                new_vel.z += 2.4f * dt;
-            z_nudge = 0.025f;
+        if (st->car.on_wheels && st->flight.phase == ROTATE) {
+            // Unstick tires cleanly off GTA's road suspension and climb smoothly
+            // even from slight downhill grades once above takeoff speed.
+            float base_vz = fm_fmaxf(st->car.velocity.z, 0.0f);
+            if (st->async_pipeline && st->has_cmd_vel) {
+                float pred_vz = st->cmd_vz - FLIGHT_GRAVITY * phys_dt;
+                if (pred_vz > base_vz)
+                    base_vz = pred_vz;
+            }
+            float target_vz = 2.0f + 2.2f * ctrl.pitch;
+            float boost_vz = base_vz + (FLIGHT_GRAVITY + 5.5f + 3.5f * ctrl.pitch) * phys_dt;
+            if (boost_vz > target_vz)
+                boost_vz = target_vz;
+            if (new_vel.z < boost_vz)
+                new_vel.z = boost_vz;
+            z_nudge = 0.04f + 0.05f * ctrl.pitch;
         }
 
         float speed_len = fm_sqrtf(vec_dot(new_vel, new_vel));
@@ -339,26 +619,36 @@ GameFlightCommand game_flight_tick(GameFlightState *st,
         cmd.vel[1] = new_vel.y;
         cmd.vel[2] = new_vel.z;
         cmd.apply_flags |= CAVE_APPLY_XFORM | CAVE_APPLY_VEL;
-
-        if (st->soft_landing && !st->car.on_wheels && new_vel.z < -8.0f &&
-            (now_us >= st->last_repair_us + 500000u || now_us < st->last_repair_us)) {
-            cmd.apply_flags |= CAVE_APPLY_REPAIR;
-            st->last_repair_us = now_us;
-        }
+        if (!st->car.on_wheels && !wheel_ui_held)
+            cmd.pad_block_mask |= FLIGHT_PAD_MASK_LSTICK;
 
         st->car.heading = new_heading;
         st->car.pitch = new_pitch;
         st->car.bank = new_bank;
         st->car.velocity = new_vel;
+        if (st->has_cmd_vel) {
+            st->prev_cmd_vx = st->cmd_vx;
+            st->prev_cmd_vy = st->cmd_vy;
+            st->prev_cmd_vz = st->cmd_vz;
+            st->has_prev_cmd_vel = true;
+        }
         st->cmd_vx = new_vel.x;
         st->cmd_vy = new_vel.y;
         st->cmd_vz = new_vel.z;
+        st->prev_z_nudge = z_nudge;
         st->has_cmd_vel = true;
-    } else {
+    } else if (!ground_repeat_hold) {
         st->has_cmd_vel = false;
+        st->has_prev_cmd_vel = false;
     }
 
-    tick_npc_floaters(st, veh, nearby_npcs, nearby_count, fwd_speed, dt, &cmd);
+    if (now_us < st->repair_until_us &&
+        (st->last_repair_us == 0 || now_us - st->last_repair_us >= 100000u)) {
+        cmd.apply_flags |= CAVE_APPLY_REPAIR;
+        st->last_repair_us = now_us;
+    }
+
+    tick_npc_floaters(st, veh, nearby_npcs, nearby_count, fwd_speed, input_dt, &cmd);
 
     Basis final_axes = flight_basis(&st->car);
     st->forward_mps = vec_dot(st->car.velocity, final_axes.forward);

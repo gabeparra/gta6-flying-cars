@@ -5,7 +5,7 @@
 </p>
 
 <p align="center">
-  <code>v0.1</code> &nbsp;&middot;&nbsp;
+  <code>v0.2</code> &nbsp;&middot;&nbsp;
   <code>PS5 / PS5 Pro</code> &nbsp;&middot;&nbsp;
   <code>PPSA38500</code> &nbsp;&middot;&nbsp;
   <code>01.002.001</code>
@@ -13,7 +13,7 @@
 
 ---
 
-Version 0.1 brings the flying-car feel of the `RIPAZHA` cheat from *Grand Theft Auto: San Andreas* to *GTA VI* on jailbroken PS5 and PS5 Pro consoles. Every vehicle you drive works automatically, with no per-car setup. Take off from a straight stretch of road, bank through a turn, then ease off the throttle and glide back down.
+GTA VI Flying Cars brings the flying-car feel of the `RIPAZHA` cheat from *Grand Theft Auto: San Andreas* to *GTA VI* on jailbroken PS5 and PS5 Pro consoles. Every land vehicle you drive works automatically, with no per-car setup. Take off from a straight stretch of road, bank through a turn, lock in cruise control, then ease off the throttle and glide back down.
 
 I can't be the only one who misses flying cars! Thanks to the [gtasa-reversed team](https://github.com/gta-reversed/gta-reversed) for the [San Andreas code](https://github.com/gta-reversed/gta-reversed/blob/7beed6d04dc4a113dcce06e096c1d432882896de/source/game_sa/Entity/Vehicle/Automobile.cpp#L1467-L1477) that helped me bring them back.
 
@@ -41,7 +41,7 @@ Compatible with [VI-Patch](https://github.com/ZiZc3/VI-Patch). Diagnostic logs a
 
 ## Getting airborne
 
-Flight starts off. While driving, hold **L1 + R1** and tap **D-pad Up** to toggle it on or off (a PS5 notification confirms the change). Hold **R2** to accelerate. At about **79 km/h (49 mph)**, pull back on the left stick to lift the nose. Below takeoff speed (or with the left stick centered), ground driving stays stock.
+Flight starts off. While driving, hold **L1 + R1** and tap **D-pad Up** to toggle it on or off (a PS5 notification confirms the change). Hold **R2** to accelerate. At about **54 km/h (34 mph)**, pull back on the left stick to lift the nose. Below takeoff speed (or with the left stick centered), ground driving stays stock. Boats, helicopters, and planes are skipped automatically so they keep their stock handling.
 
 | DualSense control | In flight |
 | --- | --- |
@@ -49,11 +49,22 @@ Flight starts off. While driving, hold **L1 + R1** and tap **D-pad Up** to toggl
 | **Left stick back / forward** | Pitch the nose up or down |
 | **Left stick left / right** | Bank into a coordinated turn |
 | **R2** | Apply forward thrust |
-| **L2** | Apply the airbrake |
+| **L2** | Apply the airbrake (also cancels cruise control) |
+| **L3 (in flight) / L1 + R1 + Cross** | Toggle airborne cruise control (locks speed and altitude hands-off) |
 | **Release stick and triggers** | Gently auto-level and glide down |
 | **L1 + R1 + D-pad Left** | Toggle landing assistance (on by default) |
 | **L1 + R1 + D-pad Right** | Toggle floating traffic when you bump another car (off by default) |
 | **L1 + R1 + D-pad Down** | Toggle the optional LAN HTTP status and tuning server on port `9136` (on by default) |
+
+---
+
+## What's new in v0.2
+
+- **Airborne Cruise Control:** Click `L3` while flying (or press `L1 + R1 + Cross`) to lock your current airspeed and altitude hands-off while steering freely with the left stick. Hold `R2` to raise cruise speed, pitch to change altitude, and tap `L2` (or touch down) to disengage.
+- **Fixed mid-air drops on radio and pause:** Opening the radio wheel, weapon wheel, or pause menu while flying no longer kills momentum or drops the car out of the sky.
+- **Smoother takeoff, steering, and 30fps handling:** Lowered takeoff speed to ~54 km/h (34 mph), cleaned up tire unsticking at 30fps, masked GTA's native mid-air left-stick flip torque while flying, and calmed pitch/bank rates to stop shaking.
+- **Boats, helicopters, and planes stay stock:** Non-car vehicles are now skipped automatically for both player flight and floating traffic.
+- **Better landings:** Cushions hands-off glides, keeps vehicle parts repaired through landing bounces while soft landing is on, and drops naturally when stopped instead of hovering in place.
 
 ---
 
@@ -72,18 +83,10 @@ curl -X PUT http://<PS5_IP>:9136/tuning/drag/0.85
 
 # Feature toggles (0 or 1)
 curl -X PUT http://<PS5_IP>:9136/toggle/flight/1
+curl -X PUT http://<PS5_IP>:9136/toggle/cruise/1
 curl -X PUT http://<PS5_IP>:9136/toggle/soft_landing/1
 curl -X PUT http://<PS5_IP>:9136/toggle/npc_float/1
 ```
-
----
-
-## Known issues in v0.1
-
-- Opening the radio while airborne causes the car to lose all momentum and fall.
-- Cars sometimes shake.
-- A speed issue has been reported. The exact symptom and trigger are still unclear.
-- Some vehicles, including buses, fail to take off.
 
 ---
 

@@ -274,9 +274,17 @@ int32_t PadReadStateHook(int32_t handle, Ps5PadData *data)
         return ret;
 
     uint32_t raw_buttons = data->buttons;
+    uint8_t raw_lx = data->lx;
+    uint8_t raw_ly = data->ly;
     uint32_t blk = s->pad_block_mask;
-    if (blk)
-        data->buttons = raw_buttons & ~blk;
+    if (blk) {
+        data->buttons = raw_buttons & ~(blk & UINT32_C(0x7FFFFFFF));
+        if ((blk & FLIGHT_PAD_MASK_LSTICK) && s->in_gameplay && s->veh_valid &&
+            !(raw_buttons & UINT32_C(0x00000480))) {
+            data->lx = 128u;
+            data->ly = 128u;
+        }
+    }
 
     if (__atomic_exchange_n(&s->in_tick, 1u, __ATOMIC_ACQ_REL) != 0u)
         return ret;
@@ -330,8 +338,8 @@ int32_t PadReadStateHook(int32_t handle, Ps5PadData *data)
         }
 
         s->pad.buttons = raw_buttons;
-        s->pad.lx = data->lx;
-        s->pad.ly = data->ly;
+        s->pad.lx = raw_lx;
+        s->pad.ly = raw_ly;
         s->pad.rx = data->rx;
         s->pad.ry = data->ry;
         s->pad.l2 = data->l2;

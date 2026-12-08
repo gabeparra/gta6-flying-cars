@@ -154,9 +154,28 @@ static const char *route_game(FlightHttp *http, char *line, GameFlightState *st,
                 st->flight.enabled = on;
                 if (!on) {
                     st->flight.phase = OFF;
+                    st->cruise_active = false;
                     st->has_cmd_vel = false;
+                    st->has_prev_cmd_vel = false;
+                    st->liftoff_grace_frames = 0;
+                    st->prev_z_nudge = 0.0f;
                 }
                 st->toggle_seq++;
+            }
+            return "200 OK";
+        }
+        if (key_len == 6 && strncmp(key, "cruise", 6) == 0) {
+            bool next_on = on && st->flight.enabled && !st->car.on_wheels;
+            if (st->cruise_active != next_on) {
+                st->cruise_active = next_on;
+                if (next_on) {
+                    float spd = st->forward_mps;
+                    if (spd < 24.0f) spd = 24.0f;
+                    if (spd > 65.0f) spd = 65.0f;
+                    st->cruise_speed_mps = spd;
+                    st->cruise_alt_m = st->position.z;
+                }
+                st->cruise_seq++;
             }
             return "200 OK";
         }
@@ -216,6 +235,7 @@ static void respond_game(FlightHttp *http, const GameFlightState *st,
         snprintf(body, sizeof(body),
                  "{\"source\":\"gta6-ps5\",\"attached\":%s,\"in_gameplay\":%s,\"in_vehicle\":%s,"
                  "\"enabled\":%s,\"phase\":\"%s\",\"on_wheels\":%s,"
+                 "\"cruise\":%s,\"cruise_speed_mps\":%.2f,"
                  "\"soft_landing\":%s,\"npc_float\":%s,\"npc_floating_count\":%" PRIu32 ","
                  "\"altitude_m\":%.3f,\"forward_mps\":%.3f,\"vertical_mps\":%.3f,"
                  "\"pitch_rad\":%.4f,\"bank_rad\":%.4f,\"heading_rad\":%.4f,"
@@ -227,6 +247,8 @@ static void respond_game(FlightHttp *http, const GameFlightState *st,
                  st->flight.enabled ? "true" : "false",
                  flight_phase_name(st->flight.phase),
                  st->car.on_wheels ? "true" : "false",
+                 st->cruise_active ? "true" : "false",
+                 st->cruise_speed_mps,
                  st->soft_landing ? "true" : "false",
                  st->npc_float ? "true" : "false",
                  st->npc_floating_count,

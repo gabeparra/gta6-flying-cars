@@ -25,6 +25,10 @@ typedef struct {
 size_t ps5_find_zero_gap(const uint8_t *buf, size_t buf_len,
                          size_t need_bytes, size_t align, size_t margin_bytes);
 
+// Returns true for non-car CVehicle subclasses (boats/lanchas, helicopters, planes)
+// that should keep stock game physics instead of Flying Cars overrides.
+bool ps5_vehicle_vtable_excluded(uint64_t vtbl_rva);
+
 #ifdef __PROSPERO__
 void ps5_injector_set_log(void (*log_fn)(const char *fmt, ...));
 void ps5_injector_terminate_previous(const char *comm_name);
@@ -33,6 +37,8 @@ void ps5_injector_detach(Ps5GameSession *sess);
 bool ps5_injector_process_alive(const Ps5GameSession *sess);
 
 bool ps5_injector_read_shared(const Ps5GameSession *sess, FlightShared *out);
+bool ps5_injector_read_veh_vtable_rva(const Ps5GameSession *sess, uint64_t veh_ptr, uint64_t *out_rva);
+bool ps5_injector_read_game_state(const Ps5GameSession *sess, uint32_t *out_flags);
 bool ps5_injector_write_command(const Ps5GameSession *sess,
                                 const GameFlightCommand *cmd,
                                 uint32_t next_cmd_seq);

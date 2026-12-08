@@ -118,38 +118,52 @@ FlightEffect flight_step(Flight *flight, const CarState *car, Controls pad, Tuni
     if (car->on_wheels) {
         // A little hysteresis keeps pitching up from cancelling its own rotation.
         float threshold = FLIGHT_TAKEOFF_SPEED - (flight->phase == ROTATE ? 2.0f : 0.0f);
-        if (speed < threshold || pad.pitch < 0.12f) {
+        if (speed < threshold || pad.pitch < 0.18f) {
             flight->phase = GROUND;
             return effect;
         }
         flight->phase = ROTATE;
-    } else if (speed < (flight->phase == STALL ? 15.0f : 12.0f)) {
+    } else if (speed < (flight->phase == STALL ? 12.0f : 10.0f)) {
         flight->phase = STALL;
     } else {
         flight->phase = pad.throttle < 0.05f && F_FABSF(pad.pitch) < 0.08f ? GLIDE : FLYING;
     }
 
     // Stall is continuous. The phase thresholds above only label it.
-    float authority = clamp((speed - 4.0f) / 15.0f, 0.0f, 1.0f);
+    float authority = clamp((speed - 4.0f) / 13.0f, 0.0f, 1.0f);
     authority = authority * authority * (3.0f - 2.0f * authority);
-    float target_pitch = 0.44f * pad.pitch * authority - 0.18f * (1.0f - authority);
-    effect.pitch_rate = clamp(2.2f * (target_pitch - car->pitch), -0.72f, 0.72f);
+    float target_pitch = 0.42f * pad.pitch * authority - 0.18f * (1.0f - authority);
+    effect.pitch_rate = clamp(2.9f * (target_pitch - car->pitch), -1.10f, 1.10f);
     if (!car->on_wheels) {
-        float target_bank = 0.82f * pad.turn * authority;
-        effect.bank_rate = clamp(2.4f * (target_bank - car->bank), -1.15f, 1.15f);
-        effect.heading_rate = FLIGHT_GRAVITY * F_TANF(clamp(car->bank, -0.95f, 0.95f))
-                              * authority / F_FMAXF(speed, 12.0f);
+        float target_bank = 0.58f * pad.turn * authority;
+        effect.bank_rate = clamp(3.8f * (target_bank - car->bank), -2.10f, 2.10f);
+        float steer_auth = 0.42f + 0.58f * authority;
+        float speed_scale = clamp(32.0f / F_FMAXF(speed, 24.0f), 0.65f, 0.98f);
+        float direct_turn = 0.78f * pad.turn * steer_auth * speed_scale;
+        float bank_turn = 0.50f * F_TANF(clamp(car->bank, -0.85f, 0.85f)) * authority * speed_scale;
+        effect.heading_rate = direct_turn + bank_turn;
     }
 
     Vec3 v = car->velocity;
     float length = F_SQRTF(vec_dot(v, v));
-    float drag = tuning.drag * (0.014f + 0.0018f * length) + 0.55f * pad.brake;
-    effect.acceleration = vec_scale(v, -drag);
-    if (!car->on_wheels) {
-        float thrust = tuning.thrust * 9.0f * pad.throttle * (1.0f - pad.brake);
+    if (car->on_wheels) {
+        // Never fight takeoff speed with extra aero drag while rotating off the road.
+        float brake_drag = 0.55f * pad.brake;
+        effect.acceleration = vec_scale(v, -brake_drag);
+        float takeoff_thrust = tuning.thrust * 3.5f * pad.throttle * (1.0f - pad.brake);
+        effect.acceleration = vec_add(effect.acceleration, vec_scale(axes.forward, takeoff_thrust));
+    } else {
+        float drag = tuning.drag * (0.015f + 0.0020f * length) + 0.55f * pad.brake;
+        effect.acceleration = vec_scale(v, -drag);
+        float thrust = tuning.thrust * 9.5f * pad.throttle * (1.0f - pad.brake);
         effect.acceleration = vec_add(effect.acceleration, vec_scale(axes.forward, thrust));
-        float slip = vec_dot(v, axes.right);
-        effect.acceleration = vec_add(effect.acceleration, vec_scale(axes.right, -0.85f * slip));
+        // Carve horizontal velocity tightly into turns with zero downward coupling.
+        float sh = F_SINF(car->heading), ch = F_COSF(car->heading);
+        Vec3 horiz_right = {ch, -sh, 0.0f};
+        float hspeed = F_FMAXF(0.0f, v.x * sh + v.y * ch);
+        float slip = vec_dot(v, horiz_right);
+        float turn_accel = hspeed * effect.heading_rate * 0.85f - 3.2f * slip;
+        effect.acceleration = vec_add(effect.acceleration, vec_scale(horiz_right, turn_accel));
     }
     if (speed > 0.0f && length > 0.001f) {
         // Wing lift bends the velocity vector without adding kinetic energy.
@@ -157,8 +171,12 @@ FlightEffect flight_step(Flight *flight, const CarState *car, Controls pad, Tuni
         Vec3 normal = vec_add(axes.up, vec_scale(travel, -vec_dot(axes.up, travel)));
         float normal_length = F_SQRTF(vec_dot(normal, normal));
         float attack = F_ATAN2F(-vec_dot(v, axes.up), speed);
-        float trim = F_FMINF(0.35f * speed, 0.85f * FLIGHT_GRAVITY);
-        float lift = trim + 1.55f * speed * clamp(attack, -0.4f, 0.45f);
+        float base_trim = F_FMINF(0.42f * speed, 0.86f * FLIGHT_GRAVITY);
+        float throttle_trim = car->on_wheels ? 0.0f
+            : 0.13f * FLIGHT_GRAVITY * pad.throttle * (1.0f - pad.brake) * authority;
+        float bank_comp = 1.0f / F_FMAXF(F_COSF(car->bank), 0.76f);
+        float trim = (base_trim + throttle_trim) * bank_comp;
+        float lift = trim + 1.65f * speed * clamp(attack, -0.42f, 0.45f);
         lift = clamp(tuning.lift * lift * authority, 0.0f, 2.8f * FLIGHT_GRAVITY);
         if (normal_length > 0.001f)
             effect.acceleration = vec_add(effect.acceleration, vec_scale(normal, lift / normal_length));

@@ -36,7 +36,13 @@
 #define GTA6_RVA_FRAME_TIME_US           UINT64_C(0x0E3BE220) // u32 frame time in microseconds
 #define GTA6_RVA_PHYSICS_LOCK_SINGLETON  UINT64_C(0x0E6B6F10)
 #define GTA6_RVA_ENTITY_POOLS            UINT64_C(0x0E799500)
-#define GTA6_RVA_VEHICLE_POOL_PTR        UINT64_C(0x0E799518) // EntityPools[3]
+#define GTA6_RVA_VEHICLE_POOL_PTR        UINT64_C(0x0E799510) // EntityPools[2] (CVehicle pool)
+
+// Verified CVehicle subclass vtable RVAs (PPSA38500 v01.002.001)
+#define GTA6_VTBL_VEH_AUTOMOBILE         UINT64_C(0x0A38D858)
+#define GTA6_VTBL_VEH_BOAT               UINT64_C(0x0A38E198)
+#define GTA6_VTBL_VEH_HELI               UINT64_C(0x0A38E638)
+#define GTA6_VTBL_VEH_PLANE              UINT64_C(0x0A38EAF8)
 
 // Engine physics & vehicle functions
 #define GTA6_RVA_PHYSICS_UNLOCK          UINT64_C(0x00001000) // void(void* singleton)
