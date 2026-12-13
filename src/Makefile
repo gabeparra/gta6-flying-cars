@@ -13,6 +13,9 @@ HEADERS := flight.h fmath.h runway.h cave_ipc.h gta6_offsets.h \
 
 SDK_RELEASE := v0.50
 SDK_HASH := 2993a69e52fea04a32bf1753318fc60b3f918ab635bdf946870e7d1849557bb2
+SDK_COMMIT := 4122b714c7e7a9449d403812b9d640bf7a55af3f
+SDK_SOURCE_HASH := 8c89615413d5d39624d8474c3dc414c45158a95e32107599163a2c71c4e280b4
+SDK_SOURCE := $(CACHE)/sdk-$(SDK_COMMIT).tar.gz
 LOCAL_CC := $(CACHE)/ps5-payload-sdk/bin/prospero-clang
 PS5_PAYLOAD_SDK ?= $(abspath $(CACHE)/ps5-payload-sdk)
 PS5_CC := $(PS5_PAYLOAD_SDK)/bin/prospero-clang
@@ -28,8 +31,9 @@ CAVE_CFLAGS := -std=c11 -Oz -ffunction-sections -fdata-sections -Wall -Wextra -W
 
 CAVE_BLOB_HDR := $(BUILD)/game_cave_blob.h
 ELF := $(BUILD)/gta6-flying-cars.elf
+SOURCE_BUNDLE := $(BUILD)/gta6-flying-cars-source.tar.gz
 
-.PHONY: all sdk cave ps5 inspect run demo test clean
+.PHONY: all sdk cave ps5 inspect source run demo test clean
 .DELETE_ON_ERROR:
 
 all: ps5
@@ -40,6 +44,23 @@ $(BUILD) $(CACHE):
 $(CACHE)/sdk-$(SDK_RELEASE).zip: | $(CACHE)
 	curl -fLsS --connect-timeout 10 --max-time 90 --retry 2 https://github.com/ps5-payload-dev/sdk/releases/download/$(SDK_RELEASE)/ps5-payload-sdk.zip -o $@
 	echo '$(SDK_HASH)  $@' | sha256sum -c -
+
+$(SDK_SOURCE): | $(CACHE)
+	curl -fLsS --connect-timeout 10 --max-time 90 --retry 2 https://github.com/ps5-payload-dev/sdk/archive/$(SDK_COMMIT).tar.gz -o $@
+	echo '$(SDK_SOURCE_HASH)  $@' | sha256sum -c -
+
+# Verify cached downloads too. Only package the inputs needed to rebuild and test.
+source: $(SDK_SOURCE) | $(BUILD)
+	echo '$(SDK_SOURCE_HASH)  $<' | sha256sum -c -
+	tar -xOzf $< sdk-$(SDK_COMMIT)/LICENSE | cmp ../COPYING.GPLv3 -
+	tar -czf $(SOURCE_BUNDLE).tmp -C .. --transform='s,^,gta6-flying-cars/,' \
+		--owner=0 --group=0 --mtime=@0 --mode='u+rwX,go+rX,go-w' \
+		README.md LICENSE COPYING.GPLv3 NOTICES.md .toolchain/$(notdir $(SDK_SOURCE)) \
+		src/Makefile src/build.sh src/ps5.c src/game_cave.c src/http.c src/http.h src/replay.c \
+		$(addprefix src/,$(sort $(COMMON) $(GAME_COMMON) $(HEADERS))) \
+		src/scripts/bin2header.py src/scripts/cave.ld \
+		src/tests/test_flight.c src/tests/test_http.c src/tests/test_game_tick.c
+	mv $(SOURCE_BUNDLE).tmp $(SOURCE_BUNDLE)
 
 $(LOCAL_CC): $(CACHE)/sdk-$(SDK_RELEASE).zip
 	echo '$(SDK_HASH)  $<' | sha256sum -c -
@@ -110,5 +131,6 @@ $(BUILD)/test-game-tick: tests/test_game_tick.c http.c http.h $(GAME_COMMON) $(H
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNINGS) -I. tests/test_game_tick.c http.c $(GAME_COMMON) $(LDFLAGS) -lm -o $@
 
 clean:
+	$(RM) $(SOURCE_BUNDLE) $(SOURCE_BUNDLE).tmp
 	$(RM) $(ELF) $(BUILD)/game_cave.o $(BUILD)/game_cave.elf $(BUILD)/game_cave.bin $(CAVE_BLOB_HDR) \
 	      $(BUILD)/replay $(BUILD)/test-flight $(BUILD)/test-http $(BUILD)/test-game-tick

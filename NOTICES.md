@@ -17,20 +17,28 @@ The ELF carries the MIT license, these notices and GPLv3 in the `.license`, `.no
 
 ## Corresponding Source
 
-For a release build, download both parts of the source.
+Download [`gta6-flying-cars-source.tar.gz`](https://github.com/gabeparra/gta6-flying-cars/releases/download/v0.2.2/gta6-flying-cars-source.tar.gz) from the same release as the ELF. It contains the mod source, tests, build scripts, licenses and notices, plus the full SDK v0.50 source archive in `.toolchain/`. The automatic GitHub source archives contain only the mod repository.
 
-1. Get the mod and its build scripts from the **Source code** archive on the [v0.2.1 release](https://github.com/gabeparra/gta6-flying-cars/releases/tag/v0.2.1).
-2. Get the [SDK v0.50 source archive](https://github.com/ps5-payload-dev/sdk/archive/refs/tags/v0.50.tar.gz) at commit [`4122b714c7e7a9449d403812b9d640bf7a55af3f`](https://github.com/ps5-payload-dev/sdk/tree/4122b714c7e7a9449d403812b9d640bf7a55af3f). The runtime sources are in `crt/` and `libc/syscalls.c`. To rebuild the SDK, follow its [build instructions](https://github.com/ps5-payload-dev/sdk/blob/v0.50/README.md#building-the-sdk).
+To package the source, run `./src/build.sh source` in the same checkout you used for the ELF. Offer the archive in `build/` alongside the matching ELF at no extra charge for as long as you offer that binary.
 
-On Linux, install a C11 compiler, Make, Clang, LLD, LLVM tools including `llvm-config`, Python 3, curl, unzip, coreutils, file and binutils. Run these commands from the mod's source directory.
+The build pins [SDK v0.50](https://github.com/ps5-payload-dev/sdk/releases/tag/v0.50) to commit [`4122b714c7e7a9449d403812b9d640bf7a55af3f`](https://github.com/ps5-payload-dev/sdk/tree/4122b714c7e7a9449d403812b9d640bf7a55af3f).
+
+| SDK input | SHA-256 |
+| --- | --- |
+| [Bundled source archive](https://github.com/ps5-payload-dev/sdk/archive/4122b714c7e7a9449d403812b9d640bf7a55af3f.tar.gz) | `8c89615413d5d39624d8474c3dc414c45158a95e32107599163a2c71c4e280b4` |
+| [Prebuilt SDK ZIP](https://github.com/ps5-payload-dev/sdk/releases/download/v0.50/ps5-payload-sdk.zip) | `2993a69e52fea04a32bf1753318fc60b3f918ab635bdf946870e7d1849557bb2` |
+
+On Linux, install a C11 compiler, Make, Clang, LLD, LLVM tools including `llvm-config`, Python 3, GNU tar, gzip, coreutils, file and binutils. The default `./src/build.sh test ps5 inspect` also uses curl and unzip to fetch the prebuilt SDK.
+
+To rebuild offline, start in the unpacked `gta6-flying-cars/` directory and build the SDK from the bundled source.
 
 ```sh
-./src/build.sh test
-./src/build.sh ps5
-./src/build.sh inspect
+sdk=sdk-4122b714c7e7a9449d403812b9d640bf7a55af3f
+echo "8c89615413d5d39624d8474c3dc414c45158a95e32107599163a2c71c4e280b4  .toolchain/$sdk.tar.gz" | sha256sum -c -
+tar -xzf ".toolchain/$sdk.tar.gz"
+make -C "$sdk" DESTDIR="$PWD/local-sdk" install
+PS5_PAYLOAD_SDK="$PWD/local-sdk" ./src/build.sh test ps5 inspect
 ```
-
-By default, the build downloads [ps5-payload-sdk.zip](https://github.com/ps5-payload-dev/sdk/releases/download/v0.50/ps5-payload-sdk.zip) and checks its SHA-256 against `2993a69e52fea04a32bf1753318fc60b3f918ab635bdf946870e7d1849557bb2`. To use your own build of v0.50, set `PS5_PAYLOAD_SDK` to its installation directory first.
 
 ## Flight model and game addresses
 

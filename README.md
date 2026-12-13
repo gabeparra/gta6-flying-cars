@@ -5,7 +5,7 @@
 </p>
 
 <p align="center">
-  <code>v0.2.1</code> &nbsp;&middot;&nbsp;
+  <code>v0.2.2</code> &nbsp;&middot;&nbsp;
   <code>PS5 / PS5 Pro</code> &nbsp;&middot;&nbsp;
   <code>PPSA38500</code> &nbsp;&middot;&nbsp;
   <code>01.002.001</code>
@@ -60,6 +60,10 @@ Flight starts off. While driving, hold **L1 + R1** and tap **D-pad Up** to toggl
 
 ---
 
+## What's new in v0.2.2
+
+The release now includes a source bundle with the complete SDK source for offline builds. The [notices](NOTICES.md) explain how to use it.
+
 ## What's new in v0.2.1
 
 The ELF now includes the licenses and notices. The title ID check uses a new parser. Flight handling is unchanged.
@@ -110,6 +114,9 @@ From the repository root on Linux (with `make`, `clang`, `llvm-objdump`, `python
 # Build and run the Linux flight physics tests, HTTP tests, and runway replay
 ./src/build.sh test
 ./src/build.sh run
+
+# Package the mod and the pinned SDK source as build/gta6-flying-cars-source.tar.gz
+./src/build.sh source
 ```
 
 The PS5 binary is written to `build/gta6-flying-cars.elf`. If you already have `ps5-payload-sdk` installed locally, pass `PS5_PAYLOAD_SDK=/path/to/ps5-payload-sdk`.

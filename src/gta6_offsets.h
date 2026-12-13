@@ -6,10 +6,9 @@
 // Verified RVAs for Grand Theft Auto VI (PS5 Title ID: PPSA38500, Version: 01.002.001).
 // All values are relative to the eboot.bin image base (typically 0x400000).
 //
-// Attribution: PPSA38500 01.002.001 engine/GOT offsets cross-referenced from
-// open-source PS5 GTA VI research:
+// Factual engine and GOT offsets cross-referenced with these projects:
 //   - ZiZc3/VI-Patch (https://github.com/ZiZc3/VI-Patch)
-//   - voidgrain/vice-suite (https://github.com/voidgrain/vice-suite, CC BY-NC-SA 4.0)
+//   - voidgrain/vice-suite (https://github.com/voidgrain/vice-suite)
 //   - XeMo/basic-menu-src (https://github.com/insertwhatever/basic-menu-src)
 //   - Kuroosh/vice-mod-menu-ps5 (https://github.com/Kuroosh/vice-mod-menu-ps5)
 
