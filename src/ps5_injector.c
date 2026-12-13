@@ -213,17 +213,23 @@ static bool title_of_pid(pid_t pid, char out[16])
     memset(info, 0, sizeof(info));
     if (sceKernelGetAppInfo(pid, info) != 0)
         return false;
-    for (size_t i = 0; i + 9 <= sizeof(info); ++i) {
-        size_t k = 0;
-        for (; k < 9; ++k) {
-            uint8_t c = info[i + k];
-            if (k < 4 ? (c < 'A' || c > 'Z') : (c < '0' || c > '9'))
-                break;
-        }
-        if (k == 9) {
-            memcpy(out, info + i, 9);
-            out[9] = '\0';
-            return true;
+
+    // A title ID is four uppercase letters followed by five digits.
+    // Keep the first match, even when the buffer contains several IDs.
+    size_t letters = 0, digits = 0;
+    for (size_t pos = 0; pos < sizeof(info); ++pos) {
+        uint8_t ch = info[pos];
+        if (ch >= 'A' && ch <= 'Z') {
+            letters = digits ? 1 : letters + 1;
+            digits = 0;
+        } else if (letters >= 4 && ch >= '0' && ch <= '9') {
+            if (++digits == 5) {
+                memcpy(out, &info[pos - 8], 9);
+                out[9] = '\0';
+                return true;
+            }
+        } else {
+            letters = digits = 0;
         }
     }
     return false;

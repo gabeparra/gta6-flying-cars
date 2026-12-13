@@ -70,13 +70,23 @@ ps5: $(ELF)
 
 inspect: $(ELF) $(BUILD)/game_cave.elf
 	file $(ELF)
+	$(PS5_OBJCOPY) --dump-section .license=- $(ELF) /dev/null | cmp ../LICENSE -
+	$(PS5_OBJCOPY) --dump-section .notices=- $(ELF) /dev/null | cmp ../NOTICES.md -
+	$(PS5_OBJCOPY) --dump-section .gpl3=- $(ELF) /dev/null | cmp ../COPYING.GPLv3 -
+	@readelf -SW $(ELF) | awk '{ sub(/^ *\[ *[0-9]+\] */, "") } \
+		$$1 ~ /^\.(license|notices|gpl3)$$/ { print; count++; if ($$7 ~ /A/) exit 1 } \
+		END { if (count != 3) exit 1 }'
 	readelf -hW -lW -dW $(ELF)
 	readelf -rW $(BUILD)/game_cave.elf
 	ls -la $(BUILD)/game_cave.bin $(ELF)
 
-$(ELF): ps5.c http.c http.h $(GAME_COMMON) $(HEADERS) $(CAVE_BLOB_HDR) $(SDK_DEP) | $(BUILD)
+$(ELF): ps5.c http.c http.h $(GAME_COMMON) $(HEADERS) $(CAVE_BLOB_HDR) $(SDK_DEP) ../LICENSE ../NOTICES.md ../COPYING.GPLv3 Makefile | $(BUILD)
 	$(PS5_CC) -std=c11 -Wall -Wextra -Werror -O2 -I. -I$(BUILD) \
 		ps5.c http.c $(GAME_COMMON) -o $@
+	# Keep the notices in the file without allocating memory for them at runtime.
+	$(PS5_OBJCOPY) --add-section .license=../LICENSE \
+		--add-section .notices=../NOTICES.md \
+		--add-section .gpl3=../COPYING.GPLv3 $@
 
 run demo: $(BUILD)/replay
 	$(BUILD)/replay

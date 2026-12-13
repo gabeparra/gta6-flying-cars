@@ -5,7 +5,7 @@
 </p>
 
 <p align="center">
-  <code>v0.2</code> &nbsp;&middot;&nbsp;
+  <code>v0.2.1</code> &nbsp;&middot;&nbsp;
   <code>PS5 / PS5 Pro</code> &nbsp;&middot;&nbsp;
   <code>PPSA38500</code> &nbsp;&middot;&nbsp;
   <code>01.002.001</code>
@@ -15,7 +15,9 @@
 
 GTA VI Flying Cars brings the flying-car feel of the `RIPAZHA` cheat from *Grand Theft Auto: San Andreas* to *GTA VI* on jailbroken PS5 and PS5 Pro consoles. Every land vehicle you drive works automatically, with no per-car setup. Take off from a straight stretch of road, bank through a turn, lock in cruise control, then ease off the throttle and glide back down.
 
-I can't be the only one who misses flying cars! Thanks to the [gtasa-reversed team](https://github.com/gta-reversed/gta-reversed) for the [San Andreas code](https://github.com/gta-reversed/gta-reversed/blob/7beed6d04dc4a113dcce06e096c1d432882896de/source/game_sa/Entity/Vehicle/Automobile.cpp#L1467-L1477) that helped me bring them back.
+> GTA VI Flying Cars is a free, unofficial fan project for offline story mode only. It isn't affiliated with or endorsed by Rockstar Games, Take-Two Interactive or Sony Interactive Entertainment.
+>
+> Use it only with a copy of the game you own. Don't use it online or in multiplayer. Running unauthorized software can violate the [PS5 System Software License Agreement](https://www.playstation.com/en-us/legal/ps5-ssla/) and put access to PlayStation services at risk. Back up your saves first. The mod comes without a warranty.
 
 ---
 
@@ -58,6 +60,10 @@ Flight starts off. While driving, hold **L1 + R1** and tap **D-pad Up** to toggl
 
 ---
 
+## What's new in v0.2.1
+
+The ELF now includes the licenses and notices. The title ID check uses a new parser. Flight handling is unchanged.
+
 ## What's new in v0.2
 
 - **Airborne Cruise Control:** Click `L3` while flying (or press `L1 + R1 + Cross`) to lock your current airspeed and altitude hands-off while steering freely with the left stick. Hold `R2` to raise cruise speed, pitch to change altitude, and tap `L2` (or touch down) to disengage.
@@ -98,7 +104,7 @@ From the repository root on Linux (with `make`, `clang`, `llvm-objdump`, `python
 # Build the PS5 payload (downloads and SHA-256 checks ps5-payload-sdk v0.50 into .toolchain/)
 ./src/build.sh ps5
 
-# Verify the built ELF headers and zero-relocation code cave
+# Check all three embedded notices and inspect ELF headers and cave relocations
 ./src/build.sh inspect
 
 # Build and run the Linux flight physics tests, HTTP tests, and runway replay
@@ -110,9 +116,10 @@ The PS5 binary is written to `build/gta6-flying-cars.elf`. If you already have `
 
 ---
 
-## Credits
+## Credits & License
 
-- **[gta-reversed/gta-reversed](https://github.com/gta-reversed/gta-reversed)**: San Andreas flying-cars reference
-- **[ZiZc3/VI-Patch](https://github.com/ZiZc3/VI-Patch)**: PS5 GTA VI payload reference and `PPSA38500` `01.002.001` build notes
-- **[voidgrain/vice-suite](https://github.com/voidgrain/vice-suite)**, **[XeMo/basic-menu-src](https://github.com/insertwhatever/basic-menu-src)**, and **[Kuroosh/vice-mod-menu-ps5](https://github.com/Kuroosh/vice-mod-menu-ps5)**: open-source PS5 GTA VI `01.002.001` GOT and engine physics offset research
-- **[ps5-payload-dev/sdk v0.50](https://github.com/ps5-payload-dev/sdk/releases/tag/v0.50)**: PS5 payload toolchain
+The [flight model](src/flight.c) is an original C implementation inspired by the feel of the classic `RIPAZHA` flying-car cheat in *Grand Theft Auto: San Andreas*.
+
+Thanks to [ZiZc3/VI-Patch](https://github.com/ZiZc3/VI-Patch), [voidgrain/vice-suite](https://github.com/voidgrain/vice-suite), [XeMo/basic-menu-src](https://github.com/insertwhatever/basic-menu-src) and [Kuroosh/vice-mod-menu-ps5](https://github.com/Kuroosh/vice-mod-menu-ps5) for the PS5 address and offset research.
+
+My original source code is available under the [MIT License](LICENSE). The compiled `gta6-flying-cars.elf` includes runtime code from [ps5-payload-dev/sdk v0.50](https://github.com/ps5-payload-dev/sdk/releases/tag/v0.50) and is distributed under [GNU GPL v3.0](COPYING.GPLv3). See [NOTICES.md](NOTICES.md) for credits, Corresponding Source and build instructions.
